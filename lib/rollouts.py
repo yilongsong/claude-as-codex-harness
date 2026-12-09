@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from bridge import codex_binary
+from harness import codex_binary
 
 CODEX_HOME = Path(os.getenv("CODEX_HOME", "~/.codex")).expanduser().resolve()
 

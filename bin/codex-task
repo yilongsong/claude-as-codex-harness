@@ -16,7 +16,7 @@ from pathlib import Path
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from bridge import ROOT, codex_binary
+from harness import ROOT, codex_binary
 from storage import identity
 
 RUNS = ROOT / "runs"

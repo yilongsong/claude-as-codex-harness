@@ -18,8 +18,8 @@ class InstallTest(unittest.TestCase):
                 return subprocess.run(["bash", PACKAGE / name, *args], env=env, check=check,
                                       text=True, capture_output=True)
 
-            skill = home / ".claude/skills/codex-bridge/SKILL.md"
-            state = home / ".codex-bridge"
+            skill = home / ".claude/skills/claude-as-codex-harness/SKILL.md"
+            state = home / ".claude-as-codex-harness"
             self.assertIn("@reboot", script("install.sh", "--dry-run").stdout)
             self.assertEqual(list(home.iterdir()), [])
             prefix.mkdir()

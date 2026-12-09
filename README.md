@@ -1,4 +1,4 @@
-# codex-bridge
+# claude-as-codex-harness
 
 Claude Code can hand work to Codex so worker turns spend Codex tokens. Claude can follow up on the same thread, and Codex can send questions or results back to Claude.
 
@@ -7,13 +7,13 @@ Claude Code can hand work to Codex so worker turns spend Codex tokens. Claude ca
 On Linux, use Bash, Python 3.10+, Claude Code, and a signed-in Codex CLI. Clone from your lab's repository URL:
 
 ```sh
-git clone "$REPO_URL" codex-bridge
-cd codex-bridge
+git clone "$REPO_URL" claude-as-codex-harness
+cd claude-as-codex-harness
 bash install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Keep the clone in place. Set `PREFIX` to choose a different command directory and add it to PATH. State lives in `~/.codex-bridge` unless you set `CODEX_BRIDGE_HOME`. To reuse existing autopilot state, set `AUTOPILOT_HOME="$HOME/.codex-autopilot"`.
+Keep the clone in place. Set `PREFIX` to choose a different command directory and add it to PATH. State lives in `~/.claude-as-codex-harness` unless you set `CODEX_HARNESS_HOME`. To reuse existing autopilot state, set `AUTOPILOT_HOME="$HOME/.codex-autopilot"`.
 
 ## Use
 
@@ -51,7 +51,7 @@ For long-running workers, copy the [autopilot instructions](codex/AGENTS_SNIPPET
 
 ## Uninstall
 
-Run `bash uninstall.sh` with the same `PREFIX`. Add `--purge` to delete the bridge state directory and its contents.
+Run `bash uninstall.sh` with the same `PREFIX`. Add `--purge` to delete the harness state directory and its contents.
 
 ## Tests
 

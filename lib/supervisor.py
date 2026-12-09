@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from bridge import BIN
+from harness import BIN
 from activities import check_activities, result_path, tail
 from rollouts import Rollout, command
 from storage import (ROOT, alive, config, identity, lock, log, read, shutdown_signals,

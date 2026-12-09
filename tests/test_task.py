@@ -44,7 +44,7 @@ class TaskTests(unittest.TestCase):
         self.brief = self.work / "brief"
         self.env = os.environ.copy()
         self.env.pop("CODEX_TASK_MODEL", None)
-        self.env.update(HOME=temp.name, CODEX_BIN=str(self.fake), CODEX_BRIDGE_HOME=str(self.root))
+        self.env.update(HOME=temp.name, CODEX_BIN=str(self.fake), CODEX_HARNESS_HOME=str(self.root))
         self.brief.write_text("ASK")
 
     def cli(self, *args, check=True):

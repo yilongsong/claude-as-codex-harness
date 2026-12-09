@@ -2,8 +2,8 @@
 set -euo pipefail
 package=$(cd -- "$(dirname -- "$0")" && pwd -P)
 bin=${PREFIX:-$HOME/.local/bin}
-skill=$HOME/.claude/skills/codex-bridge
-state=${CODEX_BRIDGE_HOME:-$HOME/.codex-bridge}
+skill=$HOME/.claude/skills/claude-as-codex-harness
+state=${CODEX_HARNESS_HOME:-$HOME/.claude-as-codex-harness}
 case "$#:${1:-}" in 0:|1:--purge) ;; *) echo 'Usage: uninstall.sh [--purge]' >&2; exit 2 ;; esac
 
 unlink_ours() {

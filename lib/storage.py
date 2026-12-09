@@ -12,9 +12,9 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from bridge import BIN, ROOT as BRIDGE_HOME
+from harness import BIN, ROOT as HARNESS_HOME
 
-ROOT = Path(os.getenv("AUTOPILOT_HOME") or BRIDGE_HOME / "autopilot").expanduser().resolve()
+ROOT = Path(os.getenv("AUTOPILOT_HOME") or HARNESS_HOME / "autopilot").expanduser().resolve()
 CLI = BIN / "autopilot"
 DEFAULTS = dict(poll=2, continuation=60, heartbeat=1500, condition_poll=60,
                 stuck_turns=3, hourly_turns=12, turn_timeout=7200)

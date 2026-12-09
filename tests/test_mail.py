@@ -14,7 +14,7 @@ class MailTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.state = self.home / "state"
-        self.env = os.environ | dict(HOME=temp.name, CODEX_BRIDGE_HOME=str(self.state))
+        self.env = os.environ | dict(HOME=temp.name, CODEX_HARNESS_HOME=str(self.state))
 
     def cli(self, *args, body=None, check=True):
         return subprocess.run([CLI, *args], env=self.env, input=body, text=True,

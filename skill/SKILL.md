@@ -1,9 +1,9 @@
 ---
-name: codex-bridge
+name: claude-as-codex-harness
 description: Delegate to Codex when asked or when the delegation mode calls for it. Use for same-thread follow-ups, persistent workers, and mailbox replies.
 ---
 
-For `/codex-bridge`, use the user's task or mode request. Check `codex-task mode` before choosing who does the work. Set the mode only when asked.
+For `/claude-as-codex-harness`, use the user's task or mode request. Check `codex-task mode` before choosing who does the work. Set the mode only when asked.
 
 - `off` delegates only on request.
 - `heavy` delegates self-contained tasks with substantial reading or roughly 15+ tool calls.
@@ -16,5 +16,5 @@ For `/codex-bridge`, use the user's task or mode request. Check `codex-task mode
 
 For long-running work, use `autopilot attach THREAD_UUID --name worker` and `autopilot send worker --from manager "Next task"`. The worker needs the project's autopilot status instructions and write access to its supervisor state.
 
-For unsolicited replies, start `codex-mail watch manager` in a background Bash shell. If authorized, grant the one-shot worker `--add-dir "${CODEX_BRIDGE_HOME:-$HOME/.codex-bridge}/mailbox/to-manager"` after the watch creates the inbox.
+For unsolicited replies, start `codex-mail watch manager` in a background Bash shell. If authorized, grant the one-shot worker `--add-dir "${CODEX_HARNESS_HOME:-$HOME/.claude-as-codex-harness}/mailbox/to-manager"` after the watch creates the inbox.
 Ask the worker to use `codex-mail send manager --from worker MESSAGE.md`. On wake, run `codex-mail read manager`, handle the messages, and rearm the watch.

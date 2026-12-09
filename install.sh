@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 package=$(cd -- "$(dirname -- "$0")" && pwd -P)
 bin=${PREFIX:-$HOME/.local/bin}
-skill=$HOME/.claude/skills/codex-bridge
-state=${CODEX_BRIDGE_HOME:-$HOME/.codex-bridge}
+skill=$HOME/.claude/skills/claude-as-codex-harness
+state=${CODEX_HARNESS_HOME:-$HOME/.claude-as-codex-harness}
 case "$#:${1:-}" in 0:|1:--dry-run) ;; *) echo 'Usage: install.sh [--dry-run]' >&2; exit 2 ;; esac
 
 dry=${1:-}
@@ -22,5 +22,5 @@ for source in "$package"/bin/*; do plan_link "$source" "$bin/${source##*/}"; don
 plan_link "$package/skill/SKILL.md" "$skill/SKILL.md"
 run mkdir -p -- "$bin" "$skill" "$state"/{runs,mailbox,autopilot}
 for i in "${!links[@]}"; do run ln -sT -- "${sources[i]}" "${links[i]}"; done
-printf 'Optional user crontab entry:\n@reboot env CODEX_BRIDGE_HOME=%q AUTOPILOT_HOME=%q %q start\n' \
+printf 'Optional user crontab entry:\n@reboot env CODEX_HARNESS_HOME=%q AUTOPILOT_HOME=%q %q start\n' \
     "$state" "${AUTOPILOT_HOME:-$state/autopilot}" "$bin/autopilot"

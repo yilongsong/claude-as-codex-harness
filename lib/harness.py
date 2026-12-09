@@ -1,4 +1,4 @@
-"""Paths and executable discovery shared by the bridge CLIs."""
+"""Paths and executable discovery shared by the harness CLIs."""
 
 import os
 import platform
@@ -6,7 +6,7 @@ import re
 import shutil
 from pathlib import Path
 
-ROOT = Path(os.getenv("CODEX_BRIDGE_HOME") or Path.home() / ".codex-bridge").expanduser().resolve()
+ROOT = Path(os.getenv("CODEX_HARNESS_HOME") or Path.home() / ".claude-as-codex-harness").expanduser().resolve()
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
 
