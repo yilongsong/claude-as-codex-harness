@@ -155,7 +155,8 @@ def standard_profile(mode, settings, sandbox, profile):
     fs = profile.get("file_system") or {}
     network = "enabled" if sandbox.get("network_access") else "restricted"
     def normalize(entries):
-        return sorted(json.dumps(entry, sort_keys=True) for entry in entries)
+        # Codex may record a writable root twice; compare entries as a set.
+        return sorted({json.dumps(entry, sort_keys=True) for entry in entries})
 
     return (profile.get("type") == "managed" and profile.get("network") == network
             and fs.get("type") == "restricted"
