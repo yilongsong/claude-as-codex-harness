@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Delegate a brief to Codex and keep the run folder for same-thread follow-ups."""
+
+import argparse
+import datetime
+import fcntl
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from bridge import ROOT, codex_binary
+from storage import identity
+
+RUNS = ROOT / "runs"
+MODE_FILE = ROOT / "MODE"
+
+PREAMBLE = """You are a worker for a Claude Code session (the manager), which delegated this task to save its own tokens.
+- Work autonomously to the end. Do not stop to ask questions; make sensible choices and state them. Stop early only if the task truly
+  cannot continue without a human decision.
+- Follow AGENTS.md (and CLAUDE.md) in the working folder and its parents if present.
+- Unless this brief explicitly allows it: no git push or commit, no deletions of files you did not create, no sudo, no crontab or other
+  scheduled jobs, no cluster job submissions, no killing processes you did not start, no new external services, no package installs into
+  shared environments. Never edit a running script in place (write a sibling, then mv).
+- Verify your own work (run the tests, re-run the script, check the output) before you finish.
+- End your final message with exactly these lines:
+  STATUS: done | blocked | failed
+  CHANGED: <files created or modified, or none>
+  VERIFIED: <what you ran or checked to confirm it works>
+  QUESTION: <only if blocked: the one decision you need>
+
+=== TASK ===
+"""
+
+
+def atomic_text(path, text):
+    temp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    try:
+        temp.write_text(text)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked(run):
+    with (run / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def save(run, meta):
+    atomic_text(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+
+
+def load(run):
+    meta = json.loads((run / "meta.json").read_text())
+    events = run / "events1.jsonl"
+    if not meta.get("thread_id") and events.exists():
+        with events.open(errors="replace") as lines:
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                for data in (event, event.get("msg"), event.get("payload")):
+                    if isinstance(data, dict):
+                        for key in ("thread_id", "session_id", "conversation_id"):
+                            value = data.get(key)
+                            if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F-]{36}", value):
+                                meta["thread_id"] = value
+                                save(run, meta)
+                                return meta
+    return meta
+
+
+def launch(run, meta, text, binary):
+    number = meta["round"] + 1
+    brief = run / f"brief{number}.md"
+    brief.write_text(text)
+    sandbox = meta["sandbox"]
+    args = [binary, "exec"]
+    if number == 1:
+        args += ["-C", meta["cwd"]]
+        for directory in meta["add_dirs"]:
+            args += ["--add-dir", directory]
+    else:
+        args.append("resume")
+    args += ["--json", "--skip-git-repo-check", "-o", str(run / f"final{number}.md"),
+             "-c", f'sandbox_mode="{sandbox}"', "-c", 'approval_policy="never"']
+    if sandbox == "workspace-write":
+        roots = json.dumps(meta.get("add_dirs", []), ensure_ascii=False)
+        args += ["-c", "sandbox_workspace_write.network_access=false",
+                 "-c", "sandbox_workspace_write.writable_roots=" + roots]
+    if meta["model"]:
+        args += ["-m", meta["model"]]
+    if meta["effort"]:
+        args += ["-c", "model_reasoning_effort=" + json.dumps(meta["effort"])]
+    if number > 1:
+        args.append(meta["thread_id"])
+    args.append("-")
+    (run / f"command{number}.txt").write_text(shlex.join(args) + " < " + shlex.quote(str(brief)) + "\n")
+    env = os.environ.copy()
+    for name in ("CODEX_THREAD_ID", "CODEX_SESSION_ID", "AUTOPILOT_SESSION"):
+        env.pop(name, None)
+    # The detached wrapper publishes a complete exit record even after the manager exits.
+    wrapper = 'exitfile=$1; shift; "$@"; code=$?; printf "%s\\n" "$code" > "$exitfile.tmp" && mv -- "$exitfile.tmp" "$exitfile"'
+    with brief.open("rb") as prompt, (run / f"events{number}.jsonl").open("wb") as events, \
+            (run / f"stderr{number}.txt").open("wb") as errors:
+        child = subprocess.Popen(["bash", "-c", wrapper, "codex-task", str(run / f"exit{number}"), *args],
+                                 stdin=prompt, stdout=events, stderr=errors, cwd=meta["cwd"],
+                                 env=env, start_new_session=True)
+    (run / f"pid{number}").write_text(str(child.pid))
+    meta["round"] = number
+    meta.setdefault("rounds", []).append(dict(round=number, pid=child.pid, process=identity(child.pid),
+                                               started=datetime.datetime.now().astimezone().isoformat()))
+    save(run, meta)
+    return number
+
+
+def state(run, meta, number):
+    exit_file = run / f"exit{number}"
+    if not exit_file.exists():
+        record = meta["rounds"][number - 1]
+        process = identity(record["pid"])
+        if process and process == record.get("process", process):
+            return "running"
+        # The process may have published its exit code between the two checks.
+        if not exit_file.exists():
+            return "failed"
+    if exit_file.read_text().strip() != "0":
+        return "failed"
+    final = run / f"final{number}.md"
+    if not final.is_file():
+        return "failed"
+    statuses = re.findall(r"^STATUS:[ \t]*(done|blocked|failed)[ \t]*$", final.read_text(errors="replace"), re.M)
+    return statuses[-1] if statuses else "done"
+
+
+def report(run, wait, number=None):
+    while True:
+        with locked(run):
+            meta = load(run)
+            number = number or meta["round"]
+            status = state(run, meta, number)
+        if not wait or status != "running":
+            break
+        time.sleep(.25)
+    print(f"{run.name}: {status} (round {number}, thread {meta.get('thread_id')})")
+    if status != "running":
+        print(f"final message: {run / f'final{number}.md'}")
+    if status == "failed":
+        err = run / f"stderr{number}.txt"
+        if err.is_file():
+            print("\n".join(err.read_text(errors="replace").splitlines()[-8:]))
+
+
+def directory(value):
+    path = Path(value).expanduser().resolve()
+    if not path.is_dir():
+        raise argparse.ArgumentTypeError(f"No such directory: {value}")
+    return str(path)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    run_parser = sub.add_parser("run", help="launch a brief and print its run directory")
+    run_parser.add_argument("brief", type=Path)
+    run_parser.add_argument("--cwd", type=directory, required=True)
+    run_parser.add_argument("--name", default="task")
+    run_parser.add_argument("--out", type=Path, help="use this new directory for the run")
+    run_parser.add_argument("--sandbox", default="workspace-write",
+                            choices=["workspace-write", "read-only", "danger-full-access"])
+    run_parser.add_argument("--model", default=os.getenv("CODEX_TASK_MODEL"))
+    run_parser.add_argument("--effort", choices=["minimal", "low", "medium", "high", "xhigh"])
+    run_parser.add_argument("--add-dir", type=directory, action="append", default=[], metavar="DIR")
+    reply = sub.add_parser("reply", help="continue the same thread with another brief")
+    reply.add_argument("run", type=Path)
+    reply.add_argument("brief", type=Path)
+    for command in (run_parser, reply):
+        command.add_argument("--wait", action="store_true")
+    for name, help_text in (("status", "report current round"), ("wait", "wait for current round to finish")):
+        sub.add_parser(name, help=help_text).add_argument("run", type=Path)
+    sub.add_parser("list", help="report the most recent runs")
+    mode = sub.add_parser("mode", help="show or set Claude's delegation preference")
+    mode.add_argument("value", nargs="?", choices=["off", "heavy", "max"])
+    args = parser.parse_args()
+    if args.cmd == "mode":
+        if args.value:
+            ROOT.mkdir(parents=True, exist_ok=True)
+            atomic_text(MODE_FILE, args.value + "\n")
+        print(MODE_FILE.read_text().strip() if MODE_FILE.exists() else "off")
+    elif args.cmd == "list":
+        for meta in sorted(RUNS.glob("*/meta.json"))[-20:]:
+            report(meta.parent, False)
+    elif args.cmd in ("wait", "status"):
+        report(args.run.expanduser().resolve(), args.cmd == "wait")
+    else:
+        text = args.brief.expanduser().read_text()
+        binary = codex_binary()
+        if args.cmd == "run":
+            if args.add_dir and args.sandbox != "workspace-write":
+                parser.error("--add-dir requires --sandbox workspace-write")
+            name = re.sub(r"[^A-Za-z0-9._-]+", "-", args.name)
+            tag = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            run = args.out.expanduser().resolve() if args.out else RUNS / f"{tag}-{name}-{uuid4().hex[:8]}"
+            run.mkdir(parents=True)
+            meta = dict(name=name, cwd=args.cwd, model=args.model, effort=args.effort, sandbox=args.sandbox,
+                        add_dirs=args.add_dir, thread_id=None, round=0, created=tag)
+            with locked(run):
+                number = launch(run, meta, PREAMBLE + text, binary)
+        else:
+            run = args.run.expanduser().resolve()
+            with locked(run):
+                meta = load(run)
+                if state(run, meta, meta["round"]) == "running":
+                    raise ValueError("The current round is still running. Wait for it first.")
+                if not meta.get("thread_id"):
+                    raise ValueError("No thread ID recorded for this run.")
+                number = launch(run, meta, "Follow-up from the manager. Use the same rules and status footer.\n\n" + text, binary)
+        print(run, flush=True)
+        if args.wait:
+            report(run, True, number)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError) as error:
+        sys.exit(f"codex-task: {error}")

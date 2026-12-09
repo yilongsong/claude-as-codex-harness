@@ -1,0 +1,58 @@
+# codex-bridge
+
+Claude Code can hand work to Codex so worker turns spend Codex tokens. Claude can follow up on the same thread, and Codex can send questions or results back to Claude.
+
+## Install
+
+On Linux, use Bash, Python 3.10+, Claude Code, and a signed-in Codex CLI. Clone from your lab's repository URL:
+
+```sh
+git clone "$REPO_URL" codex-bridge
+cd codex-bridge
+bash install.sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Keep the clone in place. Set `PREFIX` to choose a different command directory and add it to PATH. State lives in `~/.codex-bridge` unless you set `CODEX_BRIDGE_HOME`. To reuse existing autopilot state, set `AUTOPILOT_HOME="$HOME/.codex-autopilot"`.
+
+## Use
+
+In Claude Code, say:
+
+- “use Codex for this: add a regression test for empty input.”
+- “codex mode heavy”
+- “ask Codex to follow up: run the test on the old implementation too.”
+
+| Command | What it does |
+|---|---|
+| `codex-task` | Claude sends a brief, waits for a result, and replies on the same Codex thread. |
+| `autopilot` | A saved Codex worker resumes when work, a message, or a job is ready. |
+| `codex-mail` | Codex sends to a named inbox. A background watch wakes Claude. |
+
+For long-running workers, copy the [autopilot instructions](codex/AGENTS_SNIPPET.md) into the project's AGENTS.md.
+
+## Modes
+
+- `off` (default) delegates only when you ask.
+- `heavy` delegates self-contained tasks that need substantial reading or many tool calls.
+- `max` delegates everything Codex can do. Claude briefs the worker and checks the result.
+
+## Safety
+
+- One-shot tasks default to the `workspace-write` sandbox. Writes are limited to the task folder and `/tmp`, with no network. Each explicit `--add-dir` grants another writable folder.
+- Claude Code may refuse to launch `danger-full-access`. Do not work around that refusal.
+- The delegating session must inspect the changes and rerun the relevant check before relying on the result.
+
+## Limitations
+
+- An open VS Code Codex panel holds the thread's writer lock. Reload the window to release it.
+- Codex cannot reach Claude Code's own messaging. Claude must watch the mailbox to wake on a reply.
+- Autopilot reuses each thread's model and permissions. It defers a turn if it cannot reproduce them.
+
+## Uninstall
+
+Run `bash uninstall.sh` with the same `PREFIX`. Add `--purge` to delete the bridge state directory and its contents.
+
+## Tests
+
+Run `python3 -m unittest discover -v tests`. The tests use fake Codex executables and temporary directories.

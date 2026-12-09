@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Exchange local messages with Claude sessions and other agents."""
+
+import argparse
+import fcntl
+import math
+import os
+import re
+import shutil
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from bridge import ROOT
+
+MAILBOX = ROOT / "mailbox"
+
+
+def name(value):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", value):
+        raise argparse.ArgumentTypeError("Use a 1–64 character name starting with a letter or digit.")
+    return value
+
+
+def seconds(value):
+    duration = float(value)
+    if not math.isfinite(duration) or duration < 0:
+        raise argparse.ArgumentTypeError("Use a finite, nonnegative timeout in seconds.")
+    return duration
+
+
+@contextmanager
+def lock(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def waiting(folder):
+    return sorted(folder.glob("*.md"))
+
+
+def send(folder, args):
+    if "\r" in args.subject or "\n" in args.subject:
+        raise ValueError("Use a single-line subject")
+    temp = None
+    try:
+        with NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as message:
+            temp = Path(message.name)
+            message.write(f"From: {args.sender}\nTo: {args.to}\nSubject: {args.subject}\n\n".encode())
+            if args.file == "-":
+                shutil.copyfileobj(sys.stdin.buffer, message)
+            else:
+                with Path(args.file).expanduser().open("rb") as source:
+                    shutil.copyfileobj(source, message)
+        with lock(folder):
+            path = folder / f"{time.time_ns():020d}-{uuid4().hex}.md"
+            temp.replace(path)
+        print(path)
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
+
+
+def watch(folder, timeout):
+    deadline = time.monotonic() + timeout if timeout is not None else None
+    while True:
+        messages = waiting(folder)
+        if messages:
+            print(messages[0])
+            return 0
+        delay = .2 if deadline is None else min(.2, deadline - time.monotonic())
+        if delay <= 0:
+            return 1
+        time.sleep(delay)
+
+
+def read(folder):
+    with lock(folder):
+        for path in waiting(folder):
+            done = folder / "done"
+            done.mkdir(exist_ok=True)
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, sys.stdout.buffer)
+            sys.stdout.buffer.write(b"\n")
+            sys.stdout.buffer.flush()
+            path.rename(done / path.name)
+
+
+def main():
+    os.umask(0o077)
+    cli = argparse.ArgumentParser(description=__doc__)
+    sub = cli.add_subparsers(dest="command", required=True)
+    sender = sub.add_parser("send", help="deliver a file or standard input atomically")
+    sender.add_argument("to", type=name, metavar="TO")
+    sender.add_argument("--from", type=name, dest="sender", default="agent", metavar="NAME")
+    sender.add_argument("--subject", default="", metavar="S")
+    sender.add_argument("file", nargs="?", default="-", metavar="FILE|-")
+    watcher = sub.add_parser("watch", help="print the oldest pending path (exit 1 on timeout)")
+    watcher.add_argument("name", type=name)
+    watcher.add_argument("--timeout", type=seconds, metavar="S")
+    sub.add_parser("read", help="print and archive pending messages").add_argument("name", type=name)
+    sub.add_parser("list", help="show recipients and waiting message counts")
+    # Intermixed parsing accepts a filename following --from/--subject.
+    if sys.argv[1:2] == ["send"]:
+        args = sender.parse_intermixed_args(sys.argv[2:])
+        folder = MAILBOX / f"to-{args.to}"
+        folder.mkdir(parents=True, exist_ok=True)
+        send(folder, args)
+        return 0
+    args = cli.parse_args()
+    if args.command == "list":
+        for folder in sorted(MAILBOX.glob("to-*")):
+            if folder.is_dir():
+                print(f"{folder.name[3:]}\t{len(waiting(folder))}")
+        return 0
+    folder = MAILBOX / f"to-{args.name}"
+    folder.mkdir(parents=True, exist_ok=True)
+    if args.command == "watch":
+        return watch(folder, args.timeout)
+    read(folder)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError) as error:
+        sys.exit(f"codex-mail: {error}")

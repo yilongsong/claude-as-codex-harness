@@ -1,0 +1,20 @@
+---
+name: codex-bridge
+description: Delegate to Codex when asked or when the delegation mode calls for it. Use for same-thread follow-ups, persistent workers, and mailbox replies.
+---
+
+For `/codex-bridge`, use the user's task or mode request. Check `codex-task mode` before choosing who does the work. Set the mode only when asked.
+
+- `off` delegates only on request.
+- `heavy` delegates self-contained tasks with substantial reading or roughly 15+ tool calls.
+- `max` delegates every feasible task. Claude handles decisions, user communication, and verification.
+
+1. Write a brief with the goal, working directory, inputs, allowed changes, deliverable, and acceptance check.
+2. Run `codex-task run BRIEF.md --cwd DIR` and save its printed path as `run`. Use `codex-task wait "$run"` in a background Bash shell to wake Claude when the round ends.
+3. Read the reported status and `finalN.md`. To answer a blocked worker or request changes, run `codex-task reply "$run" FOLLOWUP.md` and wait again.
+4. Inspect the changed files and rerun the key check before reporting success.
+
+For long-running work, use `autopilot attach THREAD_UUID --name worker` and `autopilot send worker --from manager "Next task"`. The worker needs the project's autopilot status instructions and write access to its supervisor state.
+
+For unsolicited replies, start `codex-mail watch manager` in a background Bash shell. If authorized, grant the one-shot worker `--add-dir "${CODEX_BRIDGE_HOME:-$HOME/.codex-bridge}/mailbox/to-manager"` after the watch creates the inbox.
+Ask the worker to use `codex-mail send manager --from worker MESSAGE.md`. On wake, run `codex-mail read manager`, handle the messages, and rearm the watch.

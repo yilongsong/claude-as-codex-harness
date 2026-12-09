@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Local command line for codex-autopilot."""
+
+import argparse
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from activities import enqueue, execute, file_mark, when_at
+from rollouts import Rollout, locate, sandbox_mode
+from storage import config, identity, init, log_path, process_start, spawn, stamp, transaction
+from supervisor import daemon, guard, new_session, plan, turn
+
+
+def parser():
+    cli = argparse.ArgumentParser(description="Keep saved Codex sessions working between turns.")
+    commands = cli.add_subparsers(dest="action", required=True)
+    attach = commands.add_parser("attach", help="attach a saved Codex thread")
+    selectors = attach.add_mutually_exclusive_group(required=True)
+    selectors.add_argument("session", nargs="?", metavar="UUID_OR_ROLLOUT")
+    selectors.add_argument("--last", action="store_true")
+    selectors.add_argument("--cwd", type=Path)
+    attach.add_argument("--name")
+    attach.add_argument("--workfile", type=Path)
+    for name in ("detach", "pause", "resume"):
+        commands.add_parser(name).add_argument("name")
+    stop = commands.add_parser("stop")
+    target = stop.add_mutually_exclusive_group(required=True)
+    target.add_argument("name", nargs="?")
+    target.add_argument("--all", action="store_true")
+    commands.add_parser("list", help="show status and next wake")
+    commands.add_parser("start", help="start the restart guard")
+    send = commands.add_parser("send")
+    send.add_argument("name")
+    send.add_argument("text")
+    send.add_argument("--from", dest="sender")
+    status = commands.add_parser("status")
+    status.add_argument("status", choices=("working", "waiting", "blocked", "done"))
+    status.add_argument("reason")
+    job = commands.add_parser("job").add_subparsers(dest="job_action", required=True)
+    add = job.add_parser("add")
+    add.add_argument("--name", required=True)
+    add.add_argument("--pid", type=int, required=True)
+    add.add_argument("--output", type=Path)
+    run = commands.add_parser("run")
+    run.add_argument("--name", required=True)
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    wait = commands.add_parser("wait")
+    kind = wait.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--file", type=Path)
+    kind.add_argument("--until")
+    kind.add_argument("--at")
+    wait.add_argument("--timeout", type=duration)
+    return cli
+
+
+def duration(value):
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", value)
+    if not match:
+        raise argparse.ArgumentTypeError("Use seconds or a suffix of s, m, h or d")
+    return float(match[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[match[2]]
+
+
+def context(sessions):
+    key = os.getenv("AUTOPILOT_SESSION") or os.getenv("CODEX_THREAD_ID") or os.getenv("CODEX_SESSION_ID")
+    return next((s for s in sessions.values() if key in (s["id"], s["name"])
+                 and s["mode"] != "detached"), None)
+
+
+def list_sessions(state):
+    now = time.time()
+    midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    options = config()
+    for session in sorted(state["sessions"].values(), key=lambda s: (s["status"] != "blocked", s["name"])):
+        if session["mode"] == "detached":
+            continue
+        try:
+            rollout = Rollout().scan(session["path"])
+            at, why, _ = plan(session, rollout, state, now, options)
+            if session.get("next") and not session["next"][0] and why == "work remains":
+                why = session["next"][1]
+        except OSError as error:
+            print(f"{session['name']} | {error}")
+            continue
+        status = session.get("status_signal", {}).get("status", session["status"])
+        if not rollout.active or session.get("status_signal", {}).get("turn") != rollout.active:
+            status = session["status"]
+        if session["mode"] != "attached":
+            status = session["mode"]
+        elif rollout.active and rollout.active != session.get("abandoned"):
+            status += "/running"
+        if session["stuck"] >= options["stuck_turns"]:
+            status += "/stuck"
+        agent = " ".join(rollout.last_agent.split())
+        ended = stamp(rollout.end[1]) if rollout.end else "—"
+        print(f"{session['name']} | {status} | last end {ended} | next {stamp(at) if at else '—'} ({why})"
+              f" | today {sum(start >= midnight for start in rollout.started)} | stuck {session['stuck']}"
+              f" | missing status {session['missing']}")
+        if session["reason"]:
+            print(f"  {session['reason']}")
+        if agent:
+            print(f"  Agent: {agent[:320]}")
+
+
+def attach_session(args, state, now):
+    path, key, cwd = locate(args.session, args.cwd.expanduser().resolve() if args.cwd else None)
+    sessions = state["sessions"]
+    previous = sessions.get(key)
+    name = args.name or (previous or {}).get("name") or key[:8]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}", name):
+        raise ValueError("Use a name of 1–32 letters, digits, dots, dashes or underscores")
+    if any(s["id"] != key and s["name"] == name and s["mode"] != "detached" for s in sessions.values()):
+        raise ValueError(f"Name is already in use: {name}")
+    default = (previous or {}).get("workfile", "HANDOFF.md")
+    workfile = (cwd / (args.workfile or Path(default)).expanduser()).resolve()
+    if previous is None:
+        rollout = Rollout().scan(path)
+        previous = new_session(key, name, path, cwd, workfile, rollout, now)
+        sessions[key] = previous
+    previous.update(name=name, path=str(path), workfile=str(workfile), mode="attached")
+    state["enabled"] = True
+    print(f"Attached {name} ({key}). Work file: {workfile}")
+
+
+def register(args, state, now):
+    session = context(state["sessions"])
+    if session is None:
+        raise ValueError("Run this inside an attached Codex session or set AUTOPILOT_SESSION")
+    if args.action == "status":
+        rollout = Rollout().scan(session["path"])
+        if not rollout.active:
+            raise ValueError("Status must be set during a running turn")
+        reason = " ".join(args.reason.split())
+        if not reason:
+            raise ValueError("Provide a one-line reason")
+        session["status_signal"] = dict(turn=rollout.active, status=args.status, reason=reason)
+        return
+    key = uuid4().hex
+    if args.action == "wait":
+        wait = {}
+        if args.file:
+            path = str(args.file.expanduser().absolute())
+            wait.update(kind="file", value=path, mark=file_mark(path))
+        elif args.until:
+            rollout = Rollout().scan(session["path"])
+            if sandbox_mode(rollout.settings) != "danger-full-access":
+                raise ValueError("Shell conditions require a full-access thread")
+            wait.update(kind="until", value=args.until, cwd=str(Path.cwd()))
+        elif args.at:
+            wait.update(kind="at", value=when_at(args.at, now))
+        else:
+            raise ValueError("Provide a nonempty condition")
+        if args.timeout is not None:
+            wait["deadline"] = now + args.timeout
+        session["waits"][key] = wait
+        print(f"Registered wait {key[:8]}")
+        return
+    if args.action == "run":
+        argv = args.command[1:] if args.command[:1] == ["--"] else args.command
+        if not argv:
+            raise ValueError("Pass a command after --")
+        output = str(log_path(key))
+        child = spawn("_job", key, str(Path.cwd()), *argv, nohup=True)
+        process = identity(child.pid)
+    else:
+        if args.pid <= 0 or (process := identity(args.pid)) is None:
+            raise ValueError("PID must be a live process owned by your account")
+        output = str(args.output.expanduser().resolve()) if args.output else None
+    start = process_start(process) if args.action == "job" else now
+    session["jobs"][key] = dict(name=args.name, process=process, start=start, output=output)
+    session["job_serial"] += 1
+    print(f"Registered job {args.name}" + (f". Output: {output}" if output else ""))
+
+
+def act(args):
+    now = time.time()
+    with transaction() as state:
+        sessions = state["sessions"]
+        if args.action == "list":
+            list_sessions(state)
+        elif args.action == "attach":
+            attach_session(args, state, now)
+        elif args.action == "start":
+            state["enabled"] = True
+        elif args.action == "stop" and args.all:
+            state["enabled"] = False
+        elif args.action in ("status", "job", "run", "wait"):
+            register(args, state, now)
+        else:
+            session = next((s for s in sessions.values()
+                            if s["name"] == args.name and s["mode"] != "detached"), None)
+            if session is None:
+                raise ValueError(f"No attached session named {args.name}")
+            if args.action == "send":
+                caller = context(sessions)
+                sender = args.sender or (caller["name"] if caller else "human")
+                enqueue(session, "message", f"From {sender} at {stamp(now)}\n{args.text}", now)
+                if sender == "human":
+                    session.update(stuck=0, stuck_until=0)
+            else:
+                session["mode"] = {"detach": "detached", "pause": "paused", "resume": "attached",
+                                   "stop": "stopped"}[args.action]
+    if args.action in ("attach", "start", "resume"):
+        spawn("_guard", nohup=True)
+
+
+def main():
+    private = sys.argv[1:]
+    if not private or not private[0].startswith("_"):
+        args = parser().parse_args()
+        init()
+        act(args)
+        return
+    init()
+    match private:
+        case ["_guard"]:
+            guard()
+        case ["_daemon"]:
+            daemon()
+        case ["_turn", key, identifier]:
+            turn(key, identifier)
+        case ["_job", key, cwd, *argv]:
+            os.chdir(cwd)
+            execute(key, argv)
+        case ["_condition", key, cwd, script, timeout]:
+            os.chdir(cwd)
+            execute(key, ["/bin/sh", "-c", script], float(timeout))
+        case _:
+            raise ValueError("Unknown internal command")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BlockingIOError:
+        sys.exit(0)
+    except (OSError, ValueError) as error:
+        sys.exit(f"autopilot: {error}")
