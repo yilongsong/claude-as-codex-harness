@@ -20,7 +20,7 @@ Keep the clone in place. Set `PREFIX` to choose a different command directory an
 In Claude Code, say:
 
 - “use Codex for this: add a regression test for empty input.”
-- “codex mode heavy”
+- “Codex gpt-6.2-sol high” (or “Codex off”)
 - “ask Codex to follow up: run the test on the old implementation too.”
 
 | Command | What it does |
@@ -40,11 +40,14 @@ For long-running workers, copy the [autopilot instructions](codex/AGENTS_SNIPPET
 For new runs, explicit flags beat `--preset`, then `CODEX_TASK_MODEL` / `CODEX_TASK_EFFORT`, then harness defaults, then Codex defaults.
 On `codex-task reply`, flags and presets update the saved settings for this and later rounds. `codex-task status RUN` shows the settings by round.
 
-## Modes
+## Delegation setting
 
-- `off` (default) delegates only when you ask.
-- `heavy` delegates self-contained tasks that need substantial reading or many tool calls.
-- `max` delegates everything Codex can do. Claude briefs the worker and checks the result.
+`codex-task mode` prints one line: `Codex MODEL EFFORT` when delegation is on, or `Codex off`.
+
+- `codex-task mode MODEL [EFFORT]` turns delegation on and sets the default model and effort for new runs.
+- `codex-task mode on` turns it on with the current defaults; `codex-task mode off` turns it off.
+- On: Claude gives Codex self-contained tasks that need substantial reading or roughly 15+ tool calls, and keeps decisions,
+  talking with you, and checking results. Off: Claude delegates only when you ask.
 
 ## Safety
 

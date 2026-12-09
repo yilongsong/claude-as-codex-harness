@@ -7,7 +7,7 @@ import sys
 from collections import defaultdict
 
 from harness import CODEX_HOME, ROOT
-from storage import read
+from storage import read, write
 
 SETTINGS = ("model", "effort")
 CACHE = CODEX_HOME / "models_cache.json"
@@ -102,3 +102,43 @@ def show_models():
     widths = [max(map(len, column)) for column in zip(*rows)]
     for row in rows:
         print("  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
+
+
+MODE_FILE = ROOT / "MODE"
+
+
+def delegation_on():
+    # Older installs stored "heavy" or "max"; both mean on.
+    return MODE_FILE.exists() and MODE_FILE.read_text().strip() not in ("", "off")
+
+
+def mode_line():
+    if not delegation_on():
+        return "Codex off"
+    config = read(ROOT / "config.json", {})
+    effective = codex_defaults()
+    effective.update({key: config[key] for key in SETTINGS if config.get(key) is not None})
+    model = effective["model"] or "default"
+    effort = effective["effort"] or (catalog() or {}).get(model, {}).get("default_reasoning_level") or "default"
+    return f"Codex {model} {effort}"
+
+
+def write_mode(value):
+    temp = MODE_FILE.with_name(".MODE.tmp")
+    temp.write_text(value + "\n")
+    temp.replace(MODE_FILE)
+
+
+def set_mode(words):
+    ROOT.mkdir(parents=True, exist_ok=True)
+    if words == ["off"] or words == ["on"]:
+        write_mode(words[0])
+        return
+    if len(words) > 2:
+        raise SystemExit("usage: codex-task mode off | on | MODEL [EFFORT]")
+    model, effort = words[0], (words[1] if len(words) == 2 else None)
+    validate(catalog(), model, effort)
+    config = read(ROOT / "config.json", {})
+    config["model"], config["effort"] = model, effort
+    write(ROOT / "config.json", config)
+    write_mode("on")

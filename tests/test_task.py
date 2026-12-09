@@ -209,11 +209,20 @@ class TaskTests(unittest.TestCase):
         run = self.launch()
         self.assertIn("failed (round 1", self.cli("wait", run).stdout)
         self.assertEqual((run / "exit1").read_text().strip(), "9")
-        self.assertEqual(self.cli("mode").stdout.strip(), "off")
-        for mode in ("max", "heavy", "off"):
-            self.cli("mode", mode)
-            self.assertEqual(self.cli("mode").stdout.strip(), mode)
-            self.assertEqual((self.root / "MODE").read_text().strip(), mode)
+        self.assertEqual(self.cli("mode").stdout.strip(), "Codex off")
+
+    def test_mode_reads_codex_model_effort(self):
+        self.configure_models()
+        self.assertEqual(self.cli("mode").stdout.strip(), "Codex off")
+        self.assertEqual(self.cli("mode", "on").stdout.strip(), "Codex test-base medium")
+        self.assertEqual(self.cli("mode", "test-deep", "xhigh").stdout.strip(), "Codex test-deep xhigh")
+        self.assertEqual(json.loads((self.root / "config.json").read_text())["effort"], "xhigh")
+        # No harness effort: Codex's own config effort applies, as it does for a run.
+        self.assertEqual(self.cli("mode", "test-deep").stdout.strip(), "Codex test-deep medium")
+        self.assertNotEqual(self.cli("mode", "test-base", "ultra", check=False).returncode, 0)
+        self.assertEqual(self.cli("mode", "off").stdout.strip(), "Codex off")
+        (self.root / "MODE").write_text("heavy\n")  # older installs
+        self.assertEqual(self.cli("mode").stdout.strip(), "Codex test-deep medium")
 
     def test_wait_and_overlapping_replies(self):
         hold = self.work / "hold"

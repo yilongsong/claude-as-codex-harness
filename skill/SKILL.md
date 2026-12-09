@@ -5,9 +5,11 @@ description: Delegate to Codex when asked or when the delegation mode calls for 
 
 For `/claude-as-codex-harness`, use the user's task or mode request. Check `codex-task mode` before choosing who does the work. Set the mode only when asked.
 
-- `off` delegates only on request.
-- `heavy` delegates self-contained tasks with substantial reading or roughly 15+ tool calls.
-- `max` delegates every feasible task. Claude handles decisions, user communication, and verification.
+`codex-task mode` prints `Codex MODEL EFFORT` (on) or `Codex off`. Refer to the setting in those words, not in code words.
+
+- Off: delegate only on request.
+- On: delegate self-contained tasks with substantial reading or roughly 15+ tool calls. Claude keeps decisions, user communication, and verification.
+- To change it when asked: `codex-task mode off`, `codex-task mode on`, or `codex-task mode MODEL [EFFORT]`.
 
 1. Write a brief with the goal, working directory, inputs, allowed changes, deliverable, and acceptance check.
 2. Run `codex-task run BRIEF.md --cwd DIR` and save its printed path as `run`. Use `codex-task wait "$run"` in a background Bash shell to wake Claude when the round ends.

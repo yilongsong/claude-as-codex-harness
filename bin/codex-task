@@ -17,11 +17,10 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from harness import ROOT, codex_binary
-from models import show_models, task_settings
+from models import mode_line, set_mode, show_models, task_settings
 from storage import identity
 
 RUNS = ROOT / "runs"
-MODE_FILE = ROOT / "MODE"
 
 PREAMBLE = """You are a worker for a Claude Code session (the manager), which delegated this task to save its own tokens.
 - Work autonomously to the end. Do not stop to ask questions; make sensible choices and state them. Stop early only if the task truly
@@ -202,14 +201,13 @@ def main():
         sub.add_parser(name, help=help_text).add_argument("run", type=Path)
     sub.add_parser("list", help="report the most recent runs")
     sub.add_parser("models", help="show cached models, efforts, defaults and presets")
-    mode = sub.add_parser("mode", help="show or set Claude's delegation preference")
-    mode.add_argument("value", nargs="?", choices=["off", "heavy", "max"])
+    mode = sub.add_parser("mode", help="show or set delegation: off | on | MODEL [EFFORT] (prints: Codex MODEL EFFORT, or Codex off)")
+    mode.add_argument("value", nargs="*", metavar="off|on|MODEL [EFFORT]")
     args = parser.parse_args()
     if args.cmd == "mode":
         if args.value:
-            ROOT.mkdir(parents=True, exist_ok=True)
-            atomic_text(MODE_FILE, args.value + "\n")
-        print(MODE_FILE.read_text().strip() if MODE_FILE.exists() else "off")
+            set_mode(args.value)
+        print(mode_line())
     elif args.cmd == "list":
         for meta in sorted(RUNS.glob("*/meta.json"))[-20:]:
             report(meta.parent, False)
