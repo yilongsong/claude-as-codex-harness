@@ -13,7 +13,8 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from activities import enqueue, execute, file_mark, when_at
-from rollouts import Rollout, locate, sandbox_mode
+from models import catalog, validate
+from rollouts import Rollout, locate, model_settings, sandbox_mode
 from storage import config, identity, init, log_path, process_start, spawn, stamp, transaction
 from supervisor import daemon, guard, new_session, plan, turn
 
@@ -34,6 +35,11 @@ def parser():
     target = stop.add_mutually_exclusive_group(required=True)
     target.add_argument("name", nargs="?")
     target.add_argument("--all", action="store_true")
+    configure = commands.add_parser("set", help="override the model or effort for future turns")
+    configure.add_argument("name")
+    configure.add_argument("--model")
+    configure.add_argument("--effort")
+    configure.add_argument("--clear", action="store_true")
     commands.add_parser("list", help="show status and next wake")
     commands.add_parser("start", help="start the restart guard")
     send = commands.add_parser("send")
@@ -99,9 +105,11 @@ def list_sessions(state):
             status += "/stuck"
         agent = " ".join(rollout.last_agent.split())
         ended = stamp(rollout.end[1]) if rollout.end else "—"
+        settings = model_settings(session, rollout.settings)
         print(f"{session['name']} | {status} | last end {ended} | next {stamp(at) if at else '—'} ({why})"
               f" | today {sum(start >= midnight for start in rollout.started)} | stuck {session['stuck']}"
-              f" | missing status {session['missing']}")
+              f" | missing status {session['missing']}"
+              f" | model {settings['model'] or '—'} | effort {settings['effort'] or '—'}")
         if session["reason"]:
             print(f"  {session['reason']}")
         if agent:
@@ -203,6 +211,18 @@ def act(args):
                 enqueue(session, "message", f"From {sender} at {stamp(now)}\n{args.text}", now)
                 if sender == "human":
                     session.update(stuck=0, stuck_until=0)
+            elif args.action == "set":
+                updates = {key: value for key in ("model", "effort") if (value := getattr(args, key)) is not None}
+                if not updates and not args.clear:
+                    raise ValueError("Pass --model, --effort or --clear")
+                overrides = {} if args.clear else session.get("model_overrides", {})
+                if updates:
+                    rollout = Rollout().scan(session["path"])
+                    overrides = overrides | updates
+                    validate(catalog(), **model_settings({"model_overrides": overrides}, rollout.settings))
+                    session["model_overrides"] = overrides
+                else:
+                    session.pop("model_overrides", None)
             else:
                 session["mode"] = {"detach": "detached", "pause": "paused", "resume": "attached",
                                    "stop": "stopped"}[args.action]

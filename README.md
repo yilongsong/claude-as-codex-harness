@@ -31,6 +31,15 @@ In Claude Code, say:
 
 For long-running workers, copy the [autopilot instructions](codex/AGENTS_SNIPPET.md) into the project's AGENTS.md.
 
+`codex-task models` shows available models and efforts. Put defaults and presets in `$CODEX_HARNESS_HOME/config.json`.
+```json
+{"model": null, "effort": null,
+ "presets": {"quick": {"effort": "low"},
+             "deep": {"effort": "xhigh"}}}
+```
+For new runs, explicit flags beat `--preset`, then `CODEX_TASK_MODEL` / `CODEX_TASK_EFFORT`, then harness defaults, then Codex defaults.
+On `codex-task reply`, flags and presets update the saved settings for this and later rounds. `codex-task status RUN` shows the settings by round.
+
 ## Modes
 
 - `off` (default) delegates only when you ask.
@@ -47,7 +56,7 @@ For long-running workers, copy the [autopilot instructions](codex/AGENTS_SNIPPET
 
 - An open VS Code Codex panel holds the thread's writer lock. Reload the window to release it.
 - Codex cannot reach Claude Code's own messaging. Claude must watch the mailbox to wake on a reply.
-- Autopilot reuses each thread's model and permissions. It defers a turn if it cannot reproduce them.
+- Autopilot reuses each thread's model, effort, and permissions by default, and defers if it cannot reproduce them. Use `autopilot set NAME --model M --effort E` to override either field or `autopilot set NAME --clear` to use the latest rollout settings again.
 
 ## Uninstall
 

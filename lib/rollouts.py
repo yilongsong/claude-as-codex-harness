@@ -8,9 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from harness import codex_binary
-
-CODEX_HOME = Path(os.getenv("CODEX_HOME", "~/.codex")).expanduser().resolve()
+from harness import CODEX_HOME, codex_binary
 
 
 def events(path, offset=0):
@@ -163,12 +161,17 @@ def standard_profile(mode, settings, sandbox, profile):
             and normalize(expected) == normalize(fs.get("entries", [])))
 
 
+def model_settings(session, settings):
+    effort = next((settings[k] for k in ("reasoning_effort", "effort", "model_reasoning_effort")
+                   if k in settings), None)
+    return dict(model=settings.get("model"), effort=effort) | session.get("model_overrides", {})
+
+
 def command(session, settings):
     cwd = str(Path(settings.get("cwd", session["cwd"])).resolve())
     approval = settings.get("approval_policy")
-    model = settings.get("model")
-    effort = next((settings[k] for k in ("reasoning_effort", "effort", "model_reasoning_effort")
-                   if k in settings), None)
+    effective = model_settings(session, settings)
+    model, effort = effective["model"], effective["effort"]
     if not model or not effort or approval not in ("never", "on-request", "on-failure", "untrusted"):
         raise ValueError("The rollout does not expose reproducible model, effort and approval settings")
     mode = sandbox_mode(settings)

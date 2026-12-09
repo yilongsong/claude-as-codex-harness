@@ -17,6 +17,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from harness import ROOT, codex_binary
+from models import show_models, task_settings
 from storage import identity
 
 RUNS = ROOT / "runs"
@@ -83,7 +84,7 @@ def load(run):
     return meta
 
 
-def launch(run, meta, text, binary):
+def launch(run, meta, text, binary, effective):
     number = meta["round"] + 1
     brief = run / f"brief{number}.md"
     brief.write_text(text)
@@ -101,9 +102,9 @@ def launch(run, meta, text, binary):
         roots = json.dumps(meta.get("add_dirs", []), ensure_ascii=False)
         args += ["-c", "sandbox_workspace_write.network_access=false",
                  "-c", "sandbox_workspace_write.writable_roots=" + roots]
-    if meta["model"]:
+    if meta["model"] is not None:
         args += ["-m", meta["model"]]
-    if meta["effort"]:
+    if meta["effort"] is not None:
         args += ["-c", "model_reasoning_effort=" + json.dumps(meta["effort"])]
     if number > 1:
         args.append(meta["thread_id"])
@@ -122,7 +123,8 @@ def launch(run, meta, text, binary):
     (run / f"pid{number}").write_text(str(child.pid))
     meta["round"] = number
     meta.setdefault("rounds", []).append(dict(round=number, pid=child.pid, process=identity(child.pid),
-                                               started=datetime.datetime.now().astimezone().isoformat()))
+                                               started=datetime.datetime.now().astimezone().isoformat(),
+                                               **effective))
     save(run, meta)
     return number
 
@@ -146,7 +148,7 @@ def state(run, meta, number):
     return statuses[-1] if statuses else "done"
 
 
-def report(run, wait, number=None):
+def report(run, wait, number=None, history=False):
     while True:
         with locked(run):
             meta = load(run)
@@ -156,6 +158,11 @@ def report(run, wait, number=None):
             break
         time.sleep(.25)
     print(f"{run.name}: {status} (round {number}, thread {meta.get('thread_id')})")
+    if history:
+        for record in meta["rounds"]:
+            model = record.get("model", meta.get("model")) or "default"
+            effort = record.get("effort", meta.get("effort")) or "default"
+            print(f"  round {record['round']}: model {model}, effort {effort}")
     if status != "running":
         print(f"final message: {run / f'final{number}.md'}")
     if status == "failed":
@@ -182,17 +189,19 @@ def main():
     run_parser.add_argument("--out", type=Path, help="use this new directory for the run")
     run_parser.add_argument("--sandbox", default="workspace-write",
                             choices=["workspace-write", "read-only", "danger-full-access"])
-    run_parser.add_argument("--model", default=os.getenv("CODEX_TASK_MODEL"))
-    run_parser.add_argument("--effort", choices=["minimal", "low", "medium", "high", "xhigh"])
     run_parser.add_argument("--add-dir", type=directory, action="append", default=[], metavar="DIR")
     reply = sub.add_parser("reply", help="continue the same thread with another brief")
     reply.add_argument("run", type=Path)
     reply.add_argument("brief", type=Path)
     for command in (run_parser, reply):
+        command.add_argument("--model")
+        command.add_argument("--effort")
+        command.add_argument("--preset")
         command.add_argument("--wait", action="store_true")
     for name, help_text in (("status", "report current round"), ("wait", "wait for current round to finish")):
         sub.add_parser(name, help=help_text).add_argument("run", type=Path)
     sub.add_parser("list", help="report the most recent runs")
+    sub.add_parser("models", help="show cached models, efforts, defaults and presets")
     mode = sub.add_parser("mode", help="show or set Claude's delegation preference")
     mode.add_argument("value", nargs="?", choices=["off", "heavy", "max"])
     args = parser.parse_args()
@@ -204,22 +213,25 @@ def main():
     elif args.cmd == "list":
         for meta in sorted(RUNS.glob("*/meta.json"))[-20:]:
             report(meta.parent, False)
+    elif args.cmd == "models":
+        show_models()
     elif args.cmd in ("wait", "status"):
-        report(args.run.expanduser().resolve(), args.cmd == "wait")
+        report(args.run.expanduser().resolve(), args.cmd == "wait", history=args.cmd == "status")
     else:
         text = args.brief.expanduser().read_text()
         binary = codex_binary()
         if args.cmd == "run":
             if args.add_dir and args.sandbox != "workspace-write":
                 parser.error("--add-dir requires --sandbox workspace-write")
+            selected, effective = task_settings(args)
             name = re.sub(r"[^A-Za-z0-9._-]+", "-", args.name)
             tag = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             run = args.out.expanduser().resolve() if args.out else RUNS / f"{tag}-{name}-{uuid4().hex[:8]}"
             run.mkdir(parents=True)
-            meta = dict(name=name, cwd=args.cwd, model=args.model, effort=args.effort, sandbox=args.sandbox,
-                        add_dirs=args.add_dir, thread_id=None, round=0, created=tag)
+            meta = dict(name=name, cwd=args.cwd, sandbox=args.sandbox, add_dirs=args.add_dir,
+                        thread_id=None, round=0, created=tag, **selected)
             with locked(run):
-                number = launch(run, meta, PREAMBLE + text, binary)
+                number = launch(run, meta, PREAMBLE + text, binary, effective)
         else:
             run = args.run.expanduser().resolve()
             with locked(run):
@@ -228,7 +240,13 @@ def main():
                     raise ValueError("The current round is still running. Wait for it first.")
                 if not meta.get("thread_id"):
                     raise ValueError("No thread ID recorded for this run.")
-                number = launch(run, meta, "Follow-up from the manager. Use the same rules and status footer.\n\n" + text, binary)
+                selected, effective = task_settings(args, meta)
+                for record in meta["rounds"]:
+                    record.setdefault("model", meta.get("model"))
+                    record.setdefault("effort", meta.get("effort"))
+                meta.update(selected)
+                followup = "Follow-up from the manager. Use the same rules and status footer.\n\n" + text
+                number = launch(run, meta, followup, binary, effective)
         print(run, flush=True)
         if args.wait:
             report(run, True, number)

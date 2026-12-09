@@ -14,6 +14,10 @@ For `/claude-as-codex-harness`, use the user's task or mode request. Check `code
 3. Read the reported status and `finalN.md`. To answer a blocked worker or request changes, run `codex-task reply "$run" FOLLOWUP.md` and wait again.
 4. Inspect the changed files and rerun the key check before reporting success.
 
+Leave defaults for ordinary work. Use `--effort low` or a quick preset for mechanical edits and lookups.
+Use `--effort high` or `xhigh` for hard debugging, design or proofs. Escalate effort on `codex-task reply` after a failed round.
+Run `codex-task models` to see available settings and presets.
+
 For long-running work, use `autopilot attach THREAD_UUID --name worker` and `autopilot send worker --from manager "Next task"`. The worker needs the project's autopilot status instructions and write access to its supervisor state.
 
 For unsolicited replies, start `codex-mail watch manager` in a background Bash shell. If authorized, grant the one-shot worker `--add-dir "${CODEX_HARNESS_HOME:-$HOME/.claude-as-codex-harness}/mailbox/to-manager"` after the watch creates the inbox.

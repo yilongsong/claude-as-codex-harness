@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(os.getenv("CODEX_HARNESS_HOME") or Path.home() / ".claude-as-codex-harness").expanduser().resolve()
+CODEX_HOME = Path(os.getenv("CODEX_HOME") or "~/.codex").expanduser().resolve()
 BIN = Path(__file__).resolve().parents[1] / "bin"
 
 

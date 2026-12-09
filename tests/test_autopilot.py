@@ -38,7 +38,8 @@ def fake():
     values = (area / "behavior").read_text().split()
     prompt = sys.stdin.read()
     assert sys.argv[-3:] == ["resume", SESSION, "-"]
-    for setting in ('approval_policy="never"', 'model_reasoning_effort="high"', "danger-full-access"):
+    effort = "ultra" if "override" in values else SETTINGS["effort"]
+    for setting in ('approval_policy="never"', f'model_reasoning_effort="{effort}"', "danger-full-access"):
         assert setting in sys.argv
     with (area / "received").open("a") as file:
         file.write(json.dumps(prompt) + "\n")
@@ -125,6 +126,39 @@ class Acceptance(unittest.TestCase):
         self.eventually(lambda: any(text in prompt for prompt in self.received()))
         self.eventually(lambda: not self.session().get("flight") and not self.session()["events"])
         self.assertEqual(sum(text in prompt for prompt in self.received()), count)
+
+    def test_model_overrides_set_and_clear(self):
+        cache = Path(self.env["CODEX_HOME"]) / "models_cache.json"
+        cache.write_text(json.dumps({"models": [
+            {"slug": "test-model", "supported_reasoning_levels": [{"effort": "high"}]},
+            {"slug": "test-deep", "supported_reasoning_levels": [{"effort": "high"}, {"effort": "ultra"}]},
+        ]}))
+        self.assertIn("model test-model | effort high", self.cli("list"))
+        self.cli("set", "target", "--model", "test-deep")
+        self.assertIn("model test-deep | effort high", self.cli("list"))
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.cli("set", "target", "--effort", "low")
+        self.assertIn("Valid efforts: high, ultra", error.exception.stderr)
+        self.cli("set", "target", "--effort", "ultra")
+        self.assertIn("model test-deep | effort ultra", self.cli("list"))
+        self.behavior.write_text("override")
+        self.end_human("waiting")
+        self.cli("send", "target", "Use overrides")
+        self.delivery("Use overrides")
+
+        self.cli("set", "target", "--clear")
+        self.assertNotIn("model_overrides", self.session())
+        self.assertIn("model test-model | effort high", self.cli("list"))
+        self.behavior.write_text("")
+        self.cli("send", "target", "Use recorded settings")
+        self.delivery("Use recorded settings")
+        commands = [row["command"] for row in rows(self.root / "logs" / f"{SESSION}.jsonl")
+                    if row["event"] == "wake"]
+        self.assertEqual(len(commands), 2)
+        for command, model, effort in zip(commands, ("test-deep", "test-model"), ("ultra", "high")):
+            self.assertEqual(command[command.index("--model") + 1], model)
+            self.assertIn(f'model_reasoning_effort="{effort}"', command)
+            self.assertEqual(command[-3:], ["resume", SESSION, "-"])
 
     def test_overlaps_pause_stop_and_send(self):
         self.cli("send", "target", "wait until human ends")
