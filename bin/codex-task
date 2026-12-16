@@ -18,7 +18,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from harness import ROOT, codex_binary
 from models import mode_line, set_mode, show_models, task_settings
-from storage import identity
+from processes import identity
 
 RUNS = ROOT / "runs"
 

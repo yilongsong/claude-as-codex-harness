@@ -4,6 +4,7 @@ import os
 import platform
 import re
 import shutil
+import sys
 from pathlib import Path
 
 ROOT = Path(os.getenv("CODEX_HARNESS_HOME") or Path.home() / ".claude-as-codex-harness").expanduser().resolve()
@@ -19,8 +20,9 @@ def codex_binary(override=None):
     if requested:
         raise ValueError(f"Codex executable was not found: {requested}")
     arch = platform.machine()
+    target = f"macos-{arch.replace('arm64', 'aarch64')}" if sys.platform == "darwin" else f"linux-{arch}"
     candidates = [path for base in (".vscode-server", ".vscode")
-                  for path in Path.home().glob(f"{base}/extensions/openai.chatgpt-*/bin/linux-{arch}/codex")
+                  for path in Path.home().glob(f"{base}/extensions/openai.chatgpt-*/bin/{target}/codex")
                   if os.access(path, os.X_OK) and path.is_file()]
     if not candidates:
         raise ValueError("Codex CLI not found. Set CODEX_BIN or add codex to PATH.")

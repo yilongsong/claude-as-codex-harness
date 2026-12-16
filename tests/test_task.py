@@ -36,7 +36,7 @@ class TaskTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.work = Path(temp.name)
+        self.work = Path(temp.name).resolve()
         self.root = self.work / "state"
         self.fake = self.work / "fake codex"
         self.fake.write_text(FAKE)

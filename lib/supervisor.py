@@ -9,8 +9,9 @@ from uuid import uuid4
 
 from harness import BIN
 from activities import check_activities, result_path, tail
+from processes import alive, identity
 from rollouts import Rollout, command
-from storage import (ROOT, alive, config, identity, lock, log, read, shutdown_signals,
+from storage import (ROOT, config, lock, log, read, shutdown_signals,
                      spawn, stamp, stopping, terminate, transaction, write)
 
 STUCK_DELAYS = (60, 300, 1800, 7200)

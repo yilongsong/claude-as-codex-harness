@@ -1,4 +1,4 @@
-"""Private state, process identity and durable writes on Linux."""
+"""Private state, durable writes and supervisor processes."""
 
 import fcntl
 import json
@@ -18,7 +18,6 @@ ROOT = Path(os.getenv("AUTOPILOT_HOME") or HARNESS_HOME / "autopilot").expanduse
 CLI = BIN / "autopilot"
 DEFAULTS = dict(poll=2, continuation=60, heartbeat=1500, condition_poll=60,
                 stuck_turns=3, hourly_turns=12, turn_timeout=7200)
-BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
 def read(path, default=None):
@@ -76,28 +75,6 @@ def transaction():
         yield state
         if json.dumps(state) != before:
             write(path, state)
-
-
-def identity(pid):
-    try:
-        proc = Path("/proc") / str(pid)
-        if proc.stat().st_uid != os.getuid():
-            return None
-        fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
-        if fields[0] != "Z":
-            return [pid, BOOT, fields[19]]
-    except (OSError, IndexError, UnicodeError):
-        pass
-    return None
-
-
-def process_start(process):
-    age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(process[2]) / os.sysconf("SC_CLK_TCK")
-    return time.time() - age
-
-
-def alive(process):
-    return bool(process and process == identity(process[0]))
 
 
 def terminate(child):

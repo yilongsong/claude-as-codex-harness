@@ -4,7 +4,7 @@ Claude Code can hand work to Codex so worker turns spend Codex tokens. Claude ca
 
 ## Install
 
-On Linux, use Bash, Python 3.10+, Claude Code, and a signed-in Codex CLI. Clone from your lab's repository URL:
+On Linux or macOS, use Bash, Python 3.10+, Claude Code, and a signed-in Codex CLI. Clone from your lab's repository URL:
 
 ```sh
 git clone "$REPO_URL" claude-as-codex-harness

@@ -21,6 +21,6 @@ plan_link() {
 for source in "$package"/bin/*; do plan_link "$source" "$bin/${source##*/}"; done
 plan_link "$package/skill/SKILL.md" "$skill/SKILL.md"
 run mkdir -p -- "$bin" "$skill" "$state"/{runs,mailbox,autopilot}
-for i in "${!links[@]}"; do run ln -sT -- "${sources[i]}" "${links[i]}"; done
+for i in "${!links[@]}"; do run ln -s -- "${sources[i]}" "${links[i]}"; done
 printf 'Optional user crontab entry:\n@reboot env CODEX_HARNESS_HOME=%q AUTOPILOT_HOME=%q %q start\n' \
     "$state" "${AUTOPILOT_HOME:-$state/autopilot}" "$bin/autopilot"

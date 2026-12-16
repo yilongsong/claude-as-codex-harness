@@ -12,9 +12,9 @@ unlink_ours() {
 for source in "$package"/bin/*; do unlink_ours "$source" "$bin/${source##*/}"; done
 unlink_ours "$package/skill/SKILL.md" "$skill/SKILL.md"
 
-if [[ ${1:-} == --purge ]]; then
-    resolved=$(realpath -m -- "$state")
-    if [[ $resolved == / || $resolved == /tmp || $HOME/ == "$resolved/"* || $package/ == "$resolved/"* ]]; then
+if [[ ${1:-} == --purge && -d $state ]]; then
+    resolved=$(cd -- "$state" && pwd -P)
+    if [[ $resolved == / || $resolved == /tmp || $resolved == /private/tmp || $HOME/ == "$resolved/"* || $package/ == "$resolved/"* ]]; then
         echo "Refusing to purge $resolved" >&2; exit 1
     fi
     rm -rf -- "$state"

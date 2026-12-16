@@ -63,7 +63,7 @@ class Acceptance(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.area = Path(self.temp.name)
+        self.area = Path(self.temp.name).resolve()
         self.work = self.area / "work"
         self.work.mkdir()
         sessions = self.area / "codex" / "sessions" / "2026" / "12" / "08"
